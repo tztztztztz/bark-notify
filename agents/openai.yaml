@@ -1,0 +1,3 @@
+interface:
+  display_name: "Bark Notify"
+  short_description: "Manage project-local Codex Bark notifications"
