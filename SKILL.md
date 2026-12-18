@@ -1,17 +1,51 @@
 ---
 name: bark-notify
-description: Manage project-local Codex Bark notifications with direct HTTPS delivery from hooks.
+description: Send Bark notifications for task updates or tests when requested by the user or project instructions. Check whether the Bark key is set.
 ---
 
-# Bark 项目通知
+# Bark notifications
 
-使用当前目录运行 `scripts/bark_notify.py`，支持 enable、disable、configure、test、status。先阅读 [操作说明](references/usage.md)。
+Follow the notification conditions and message format specified by the user or project. Send directly from the project root without hooks or background services.
 
-- 仅在用户明确要求开启时执行 enable；test 直接发送测试通知，不安装 Hook。
-- Hook 和 test 从环境变量 BARK_KEY 获取 Key，通过 HTTPS 请求 Bark 官方 API。非交互 Hook 缺少 Key 时会尝试从交互式 zsh 继承环境。不要请求用户在聊天中提供 Key，不读取凭证文件，不输出 Key。
-- 根据 Git 根目录或最近的项目 .codex 目录选择项目，明确的非 Git 项目使用 --root。
-- enable、configure 前检查 BARK_KEY 是否已设置；缺失时提示用户在 Codex 启动环境中设置。status 仅显示 Key 是否可用。
-- 可查看 ~/.bark-notify/delivery.jsonl 中的脱敏发送状态。若操作因权限或网络问题失败，报告具体状态。
-- 启用后重启 Codex 并通过 /hooks 审核信任。不要修改全局 Hooks、权限或信任配置。
-- test 成功表示 Bark API 已接受通知。
-- Stop 默认仅在本轮严格超过 5 分钟时通知。configure --min-minutes N 设置非负整数分钟，0 表示每轮通知。单独修改时长无需重启。
+Use the project root directory name as the title. Never forward conversations, commands, logs, credentials, or sensitive information.
+
+- For a status check, run `if [ -n "${BARK_KEY:-}" ]; then echo "Set"; else echo "Unset"; fi` without sending a notification.
+- Read the key only from `BARK_KEY`. If missing, ask the user to set it in the environment that launches Codex. Never read credential files or request or display the key in chat.
+
+## Send a notification
+
+Run the following command from the project root. Use a short test message for tests. For other events, replace the sample body with the status summary. Set `BARK_PROXY` to override the default proxy or set it to an empty string for a direct connection.
+
+```bash
+BARK_BODY='通知测试' uv run --no-project python - <<'PY'
+import json, os, sys, urllib.request, urllib.error
+from pathlib import Path
+
+key = os.getenv("BARK_KEY", "")
+if not key or any(c.isspace() for c in key):
+    sys.exit("Set a valid BARK_KEY in the environment that launches Codex.")
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+proxy = os.getenv("BARK_PROXY", "http://127.0.0.1:17890")
+client = urllib.request.build_opener(
+    urllib.request.ProxyHandler({"https": proxy} if proxy else {}), NoRedirect())
+name = Path.cwd().name
+data = dict(device_key=key, title=name, group="Codex/" + name, body=os.environ["BARK_BODY"][:10])
+request = urllib.request.Request("https://api.day.app/push", json.dumps(data).encode(),
+                                 {"Content-Type": "application/json"})
+try:
+    with client.open(request, timeout=8) as response:
+        result = json.load(response)
+except urllib.error.HTTPError as exc:
+    sys.exit(f"Bark HTTP {exc.code}")
+except (OSError, ValueError) as exc:
+    sys.exit("Bark delivery status unknown. Error type: " + type(exc).__name__)
+if not isinstance(result, dict) or result.get("code") != 200:
+    sys.exit("Bark did not accept the notification.")
+print("The Bark API accepted the notification.")
+PY
+```
+
+Report API acceptance only when the request succeeds. Acceptance does not confirm delivery to the phone. If the request fails or times out, briefly report the status, avoid duplicate sends, and deliver the task results as usual.

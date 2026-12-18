@@ -1,3 +1,4 @@
 interface:
   display_name: "Bark Notify"
-  short_description: "Manage project-local Codex Bark notifications"
+  short_description: "Send Bark task updates and test notifications"
+  default_prompt: "Use $bark-notify to send a test notification."
